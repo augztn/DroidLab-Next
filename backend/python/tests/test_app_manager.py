@@ -138,6 +138,34 @@ class AppManagerProtocolTests(unittest.TestCase):
             self.assertFalse((destination / "com.example.app").exists())
             self.assertEqual(list(destination.glob(".com.example.app.backup-*")), [])
 
+    def test_apk_restore_rejects_empty_apk_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            backup = Path(directory) / "com.example.app"
+            backup.mkdir()
+            (backup / "base.apk").write_bytes(b"")
+            (backup / "manifest.json").write_text(json.dumps({
+                "schema_version": 1, "package": "com.example.app",
+                "files": ["base.apk"],
+            }), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "empty, or unsafe"):
+                server.execute("request-1", "apps.restore", {
+                    "serial": "DEVICE-1", "backup_dir": str(backup),
+                }, threading.Event())
+
+    def test_apk_restore_rejects_duplicate_manifest_entries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            backup = Path(directory) / "com.example.app"
+            backup.mkdir()
+            (backup / "base.apk").write_bytes(b"base")
+            (backup / "manifest.json").write_text(json.dumps({
+                "schema_version": 1, "package": "com.example.app",
+                "files": ["base.apk", "base.apk"],
+            }), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "invalid or duplicate"):
+                server.execute("request-1", "apps.restore", {
+                    "serial": "DEVICE-1", "backup_dir": str(backup),
+                }, threading.Event())
+
     def test_apk_restore_uses_manifest_and_install_multiple(self):
         with tempfile.TemporaryDirectory() as directory:
             backup = Path(directory) / "com.example.app"
