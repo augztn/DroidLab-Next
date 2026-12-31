@@ -93,6 +93,51 @@ class AppManagerProtocolTests(unittest.TestCase):
             self.assertEqual(len(run.call_args_list), 2)
             self.assertEqual(value["files"], ["base.apk", "split_1.apk"])
 
+
+    def test_apk_backup_refuses_to_replace_existing_backup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "backups"
+            package_dir = destination / "com.example.app"
+            package_dir.mkdir(parents=True)
+            original = package_dir / "base.apk"
+            original.write_bytes(b"previous-backup")
+            intent = {
+                "operation": "apps.backup", "serial": "DEVICE-1",
+                "package": "com.example.app", "backup_dir": str(destination),
+            }
+            with patch.object(server, "require_adb"), \
+                 patch.object(server, "tool_path", return_value="adb"), \
+                 patch.object(server, "run_capture", return_value=result(
+                     "package:/data/app/example/base.apk\\n")), \
+                 patch.object(server, "run_streaming") as run, \
+                 patch.object(server, "response"):
+                with self.assertRaises(FileExistsError):
+                    server.execute("request-1", "apps.backup", {
+                        **intent, "confirmed": True, "confirmation": intent,
+                    }, threading.Event())
+            run.assert_not_called()
+            self.assertEqual(original.read_bytes(), b"previous-backup")
+
+    def test_failed_apk_backup_cleans_staging_and_publishes_nothing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "backups"
+            intent = {
+                "operation": "apps.backup", "serial": "DEVICE-1",
+                "package": "com.example.app", "backup_dir": str(destination),
+            }
+            with patch.object(server, "require_adb"), \
+                 patch.object(server, "tool_path", return_value="adb"), \
+                 patch.object(server, "run_capture", return_value=result(
+                     "package:/data/app/example/base.apk\\n")), \
+                 patch.object(server, "run_streaming", return_value=result("pull failed", 1)), \
+                 patch.object(server, "response"):
+                with self.assertRaisesRegex(RuntimeError, "APK backup failed"):
+                    server.execute("request-1", "apps.backup", {
+                        **intent, "confirmed": True, "confirmation": intent,
+                    }, threading.Event())
+            self.assertFalse((destination / "com.example.app").exists())
+            self.assertEqual(list(destination.glob(".com.example.app.backup-*")), [])
+
     def test_apk_restore_uses_manifest_and_install_multiple(self):
         with tempfile.TemporaryDirectory() as directory:
             backup = Path(directory) / "com.example.app"
