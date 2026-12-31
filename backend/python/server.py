@@ -751,13 +751,13 @@ def execute(request_id: str, operation: str, args: dict[str, Any], cancel: threa
             not isinstance(files, list)
             or not files
             or len(files) > 64
-            or len(set(files)) != len(files)
             or any(
                 not isinstance(name, str)
                 or name != Path(name).name
                 or Path(name).suffix.lower() != ".apk"
                 for name in files
             )
+            or len(set(files)) != len(files)
         ):
             raise ValueError("The APK backup manifest contains invalid or duplicate file names.")
         apk_files = [source / name for name in files]
