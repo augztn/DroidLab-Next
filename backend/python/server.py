@@ -747,14 +747,29 @@ def execute(request_id: str, operation: str, args: dict[str, Any], cancel: threa
         files = manifest.get("files")
         if manifest.get("schema_version") != 1 or not isinstance(package, str) or not re.fullmatch(r"[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+", package):
             raise ValueError("The APK backup manifest is invalid or unsupported.")
-        if not isinstance(files, list) or not files or any(
-            not isinstance(name, str) or name != Path(name).name or Path(name).suffix.lower() != ".apk"
-            for name in files
+        if (
+            not isinstance(files, list)
+            or not files
+            or len(files) > 64
+            or len(set(files)) != len(files)
+            or any(
+                not isinstance(name, str)
+                or name != Path(name).name
+                or Path(name).suffix.lower() != ".apk"
+                for name in files
+            )
         ):
-            raise ValueError("The APK backup manifest contains invalid file names.")
-        apk_files = [(source / name).resolve() for name in files]
-        if any(item.parent != source or not item.is_file() for item in apk_files):
-            raise ValueError("One or more APK files are missing from this backup.")
+            raise ValueError("The APK backup manifest contains invalid or duplicate file names.")
+        apk_files = [source / name for name in files]
+        if any(
+            item.is_symlink()
+            or not item.is_file()
+            or item.stat().st_size <= 0
+            or item.resolve().parent != source
+            for item in apk_files
+        ):
+            raise ValueError("One or more APK files are missing, empty, or unsafe in this backup.")
+        apk_files = [item.resolve(strict=True) for item in apk_files]
         intent = {"operation": "apps.restore", "serial": serial, "backup_dir": backup_dir}
         require_confirmation(args, "APK backup restore", intent)
         require_adb(serial, cancel_event=cancel)
