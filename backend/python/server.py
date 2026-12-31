@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """DroidLab versioned JSON Lines backend. stdout is protocol-only; diagnostics use stderr."""
 from __future__ import annotations
-import json, logging, math, os, re, shlex, signal, subprocess, sys, tempfile, threading, time
+import json, logging, math, os, re, shlex, shutil, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 from typing import Any
 from droidlab.core.command_guards import (
@@ -691,27 +691,43 @@ def execute(request_id: str, operation: str, args: dict[str, Any], cancel: threa
                 remote_paths.append(remote)
         if not remote_paths:
             raise RuntimeError(f"No installed APK paths were returned for {package}.")
+        destination.mkdir(parents=True, exist_ok=True)
         package_dir = destination / package
-        package_dir.mkdir(parents=True, exist_ok=True)
-        saved_files = []
-        for index, remote in enumerate(remote_paths):
-            filename = "base.apk" if index == 0 else f"split_{index}.apk"
-            local = package_dir / filename
-            command = [tool_path("adb"), "-s", serial, "pull", remote, str(local)]
-            response(request_id, "preflight", target=serial, command=command, destructive=False)
-            pulled = run_streaming(command, timeout=180, cancel_event=cancel,
-                on_line=lambda line: response(request_id, "output", stream="stdout", line=line))
-            if pulled.returncode or not local.is_file():
-                raise RuntimeError(f"APK backup failed for {filename}: {pulled.stdout[-MAX_RETAINED_OUTPUT:]}")
-            saved_files.append(filename)
-        manifest = {"schema_version": 1, "package": package, "files": saved_files,
-                    "backup_type": "apk_files_only"}
-        manifest_path = package_dir / "manifest.json"
-        temporary_manifest = package_dir / "manifest.json.tmp"
-        temporary_manifest.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-        temporary_manifest.replace(manifest_path)
-        return {"serial": serial, "package": package, "backup_dir": str(package_dir),
-                "files": saved_files, "output": f"Saved {len(saved_files)} APK file(s). App data is not included."}
+        stage_dir = Path(tempfile.mkdtemp(prefix=f".{package}.backup-", dir=destination))
+        published = False
+        try:
+            staged_files = []
+            for index, remote in enumerate(remote_paths):
+                filename = "base.apk" if index == 0 else f"split_{index}.apk"
+                local = stage_dir / filename
+                command = [tool_path("adb"), "-s", serial, "pull", remote, str(local)]
+                response(request_id, "preflight", target=serial, command=command, destructive=False)
+                pulled = run_streaming(command, timeout=180, cancel_event=cancel,
+                    on_line=lambda line: response(request_id, "output", stream="stdout", line=line))
+                if pulled.returncode or not local.is_file() or local.stat().st_size <= 0:
+                    raise RuntimeError(f"APK backup failed for {filename}: {pulled.stdout[-MAX_RETAINED_OUTPUT:]}")
+                staged_files.append(filename)
+
+            # Reserve the final path exclusively; never replace an earlier backup.
+            package_dir.mkdir()
+            published = True
+            for filename in staged_files:
+                publish_file_no_replace(stage_dir / filename, package_dir / filename)
+
+            manifest = {"schema_version": 1, "package": package, "files": staged_files,
+                        "backup_type": "apk_files_only"}
+            manifest_path = package_dir / "manifest.json"
+            temporary_manifest = package_dir / "manifest.json.tmp"
+            temporary_manifest.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+            temporary_manifest.replace(manifest_path)
+            return {"serial": serial, "package": package, "backup_dir": str(package_dir),
+                    "files": staged_files, "output": f"Saved {len(staged_files)} APK file(s). App data is not included."}
+        except Exception:
+            if published:
+                shutil.rmtree(package_dir, ignore_errors=True)
+            raise
+        finally:
+            shutil.rmtree(stage_dir, ignore_errors=True)
 
     if operation == "apps.restore":
         serial, backup_dir = args.get("serial"), args.get("backup_dir")
