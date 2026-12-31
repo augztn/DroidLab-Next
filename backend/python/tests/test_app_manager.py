@@ -192,5 +192,21 @@ class AppManagerProtocolTests(unittest.TestCase):
             ])
 
 
+    def test_apk_restore_rejects_path_traversal_manifest_entries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            backup = root / "com.example.app"
+            backup.mkdir()
+            (root / "outside.apk").write_bytes(b"outside")
+            (backup / "manifest.json").write_text(json.dumps({
+                "schema_version": 1, "package": "com.example.app",
+                "files": ["../outside.apk"],
+            }), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "invalid or duplicate"):
+                server.execute("request-1", "apps.restore", {
+                    "serial": "DEVICE-1", "backup_dir": str(backup),
+                }, threading.Event())
+
+
 if __name__ == "__main__":
     unittest.main()
