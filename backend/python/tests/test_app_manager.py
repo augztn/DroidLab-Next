@@ -108,7 +108,7 @@ class AppManagerProtocolTests(unittest.TestCase):
             with patch.object(server, "require_adb"), \
                  patch.object(server, "tool_path", return_value="adb"), \
                  patch.object(server, "run_capture", return_value=result(
-                     "package:/data/app/example/base.apk\\n")), \
+                     "package:/data/app/example/base.apk\n")), \
                  patch.object(server, "run_streaming") as run, \
                  patch.object(server, "response"):
                 with self.assertRaises(FileExistsError):
@@ -128,7 +128,7 @@ class AppManagerProtocolTests(unittest.TestCase):
             with patch.object(server, "require_adb"), \
                  patch.object(server, "tool_path", return_value="adb"), \
                  patch.object(server, "run_capture", return_value=result(
-                     "package:/data/app/example/base.apk\\n")), \
+                     "package:/data/app/example/base.apk\n")), \
                  patch.object(server, "run_streaming", return_value=result("pull failed", 1)), \
                  patch.object(server, "response"):
                 with self.assertRaisesRegex(RuntimeError, "APK backup failed"):
